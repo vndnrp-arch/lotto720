@@ -1,12 +1,16 @@
 name: 연금복권720+ 번호 생성 & 텔레그램 알림
 
 on:
-  # 매주 목요일 22:00 KST 목표 (지연 감안 2시간 앞당김) = 11:00 UTC
+  # 매주 목요일 22:00 KST = 13:00 UTC (GitHub Actions 지연으로 실제론 다소 늦게 발송될 수 있음)
   schedule:
-    - cron: '0 11 * * 4'
+    - cron: '0 13 * * 4'
 
   # 수동 실행도 가능
   workflow_dispatch:
+
+# keepalive 스텝이 빈 커밋을 push 할 수 있도록 쓰기 권한 부여
+permissions:
+  contents: write
 
 jobs:
   generate-and-notify:
@@ -26,3 +30,21 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python generate_and_notify.py
+
+      - name: Keepalive (60일 무활동 자동 비활성화 방지)
+        run: |
+          # 마지막 커밋이 50일 이상 지났으면 빈 커밋으로 저장소 활동을 갱신해
+          # GitHub의 '60일 무활동 시 스케줄 워크플로 비활성화'를 예방한다.
+          LAST=$(git log -1 --format=%ct)
+          NOW=$(date +%s)
+          DAYS=$(( (NOW - LAST) / 86400 ))
+          echo "마지막 커밋 후 ${DAYS}일 경과"
+          if [ "$DAYS" -ge 50 ]; then
+            echo "50일 이상 경과 → keepalive 빈 커밋 생성"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keepalive 스케줄 유지용 빈 커밋 [skip ci]"
+            git push
+          else
+            echo "아직 여유 있음 → keepalive 생략"
+          fi

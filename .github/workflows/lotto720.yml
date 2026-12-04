@@ -1,46 +1,82 @@
 name: 연금복권720+ 번호 생성 & 텔레그램 알림
 
 on:
-  # 매주 목요일 22:00 KST = 13:00 UTC (GitHub Actions 지연으로 실제론 다소 늦게 발송될 수 있음)
+  # 매주 목요일 22시(KST) 이후 1회 발송.
+  # GitHub 스케줄은 몇 시간씩 늦거나 아예 누락될 수 있어 예비 시각을 여러 개 둔다.
+  # 먼저 실행된 것이 발송하고, 나머지는 '발송 여부 확인' 스텝에서 건너뛴다.
+  # (정각은 GitHub 부하가 몰리는 시간이라 피한다)
   schedule:
-    - cron: '0 13 * * 4'
+    - cron: '7 13 * * 4'    # 목 22:07 KST
+    - cron: '37 15 * * 4'   # 금 00:37 KST (예비)
+    - cron: '7 23 * * 4'    # 금 08:07 KST (예비)
+    - cron: '7 3 * * 5'     # 금 12:07 KST (예비)
 
-  # 수동 실행도 가능
+  # 수동 실행도 가능 (수동 실행은 항상 발송)
   workflow_dispatch:
 
-# keepalive 스텝이 빈 커밋을 push 할 수 있도록 쓰기 권한 부여
+# contents: keepalive 스텝의 빈 커밋 push / actions: 이번 주 실행 기록 조회
 permissions:
   contents: write
+  actions: read
+
+# 밀린 실행이 한꺼번에 시작돼도 중복 발송되지 않도록 하나씩 실행
+concurrency:
+  group: lotto720-notify
+  cancel-in-progress: false
 
 jobs:
   generate-and-notify:
     runs-on: ubuntu-latest
 
     steps:
+      - name: 이번 주 발송 여부 확인
+        id: check
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 가장 최근 목요일 13:00 UTC(22:00 KST) 이후 성공한 실행이 있으면 이미 발송된 것.
+          # (1970-01-01이 목요일이라 epoch를 7일 단위로 자르면 목요일 00:00 UTC가 된다)
+          NOW=$(date +%s)
+          SINCE=$(( (NOW - 46800) / 604800 * 604800 + 46800 ))
+          SINCE_ISO=$(date -u -d "@$SINCE" +%Y-%m-%dT%H:%M:%SZ)
+          # 조회에 실패하면 0으로 보고 발송한다 (누락보다 중복이 낫다)
+          COUNT=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/lotto720.yml/runs" \
+            -f status=success -f created=">=$SINCE_ISO" --jq '.total_count') || COUNT=0
+          echo "$SINCE_ISO 이후 성공한 실행: ${COUNT}건"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "sent=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 코드 체크아웃
         uses: actions/checkout@v4
 
       - name: Python 설치
+        if: steps.check.outputs.sent != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: 번호 생성 & 텔레그램 전송
+        if: steps.check.outputs.sent != 'true'
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python generate_and_notify.py
 
       - name: Keepalive (60일 무활동 자동 비활성화 방지)
+        # 여기서 실패해도 알림은 이미 발송됐으므로 실행을 실패로 만들지 않는다
+        continue-on-error: true
         run: |
-          # 마지막 커밋이 50일 이상 지났으면 빈 커밋으로 저장소 활동을 갱신해
+          # 마지막 커밋이 30일 이상 지났으면 빈 커밋으로 저장소 활동을 갱신해
           # GitHub의 '60일 무활동 시 스케줄 워크플로 비활성화'를 예방한다.
+          # (주 1회 실행이 몇 번 누락돼도 60일을 넘지 않도록 여유를 둔다)
           LAST=$(git log -1 --format=%ct)
           NOW=$(date +%s)
           DAYS=$(( (NOW - LAST) / 86400 ))
           echo "마지막 커밋 후 ${DAYS}일 경과"
-          if [ "$DAYS" -ge 50 ]; then
-            echo "50일 이상 경과 → keepalive 빈 커밋 생성"
+          if [ "$DAYS" -ge 30 ]; then
+            echo "30일 이상 경과 → keepalive 빈 커밋 생성"
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git commit --allow-empty -m "chore: keepalive 스케줄 유지용 빈 커밋 [skip ci]"

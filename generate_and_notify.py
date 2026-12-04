@@ -8,6 +8,7 @@ import os
 import json
 import random
 import ssl
+import sys
 from urllib.request import urlopen, Request
 from datetime import datetime, timezone, timedelta
 
@@ -54,7 +55,7 @@ def generate_number(past_winners):
 
 
 def send_telegram(message):
-    """텔레그램 봇으로 메시지 전송"""
+    """텔레그램 봇으로 메시지 전송 (성공 여부 반환)"""
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = json.dumps({
         "chat_id": CHAT_ID,
@@ -70,10 +71,11 @@ def send_telegram(message):
             result = json.loads(resp.read().decode("utf-8"))
             if result.get("ok"):
                 print("텔레그램 전송 성공!")
-            else:
-                print(f"텔레그램 전송 실패: {result}")
+                return True
+            print(f"텔레그램 전송 실패: {result}")
     except Exception as e:
         print(f"텔레그램 전송 에러: {e}")
+    return False
 
 
 def main():
@@ -102,12 +104,14 @@ def main():
         f"행운을 빕니다! 🍀"
     )
 
-    # 4. 전송
+    # 4. 전송 (실패 시 종료코드 1 → Actions 실행이 실패로 표시되고 예비 시각에 재시도)
     if TELEGRAM_TOKEN and CHAT_ID:
-        send_telegram(message)
+        if not send_telegram(message):
+            sys.exit(1)
     else:
         print("환경변수 TELEGRAM_TOKEN, TELEGRAM_CHAT_ID 미설정")
         print(f"메시지 미리보기:\n{message}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

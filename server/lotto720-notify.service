@@ -1,0 +1,19 @@
+[Unit]
+Description=연금복권720+ 추천번호 텔레그램 알림
+Wants=network-online.target
+After=network-online.target
+# 전송 실패 시 재시도는 3시간 안에 최대 5번까지만
+StartLimitIntervalSec=3h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/lotto720
+# TELEGRAM_TOKEN, TELEGRAM_CHAT_ID (chmod 600, 저장소에는 올리지 않음)
+EnvironmentFile=/home/ubuntu/lotto720/.env
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 /home/ubuntu/lotto720/generate_and_notify.py
+# 텔레그램 전송 실패(종료코드 1) 시 10분 뒤 재시도
+Restart=on-failure
+RestartSec=10min
